@@ -1,0 +1,1470 @@
+
+-- 1. PROCEDIMIENTOS ALMACENADOS
+
+
+-- 1.1 PROCEDIMIENTO SIN PARÁMETROS: Actualizar stock bajo
+CREATE OR REPLACE PROCEDURE SP_Actualizar_Stock_Bajo IS
+  v_contador NUMBER := 0;
+  CURSOR c_productos_bajo_stock IS
+    SELECT id_producto, producto, stock
+    FROM Producto
+    WHERE stock < 10;
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== ACTUALIZACIÓN DE PRODUCTOS CON STOCK BAJO ===');
+  
+  FOR prod IN c_productos_bajo_stock LOOP
+    UPDATE Producto 
+    SET stock = stock + 20
+    WHERE id_producto = prod.id_producto;
+    
+    v_contador := v_contador + 1;
+    DBMS_OUTPUT.PUT_LINE('Producto: ' || prod.producto || 
+                        ' - Stock anterior: ' || prod.stock ||
+                        ' - Nuevo stock: ' || (prod.stock + 20));
+  END LOOP;
+  
+  COMMIT;
+  DBMS_OUTPUT.PUT_LINE('Total productos actualizados: ' || v_contador);
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('ERROR: ' || SQLERRM);
+END SP_Actualizar_Stock_Bajo;
+/
+
+-- 1.2 PROCEDIMIENTO CON PARÁMETROS: Procesar descuento masivo
+CREATE OR REPLACE PROCEDURE SP_Aplicar_Descuento (
+  P_CATEGORIA VARCHAR2,
+  P_PORCENTAJE NUMBER
+) IS
+  v_productos_afectados NUMBER := 0;
+  v_precio_original NUMBER;
+  v_precio_nuevo NUMBER;
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== APLICANDO DESCUENTO ===');
+  DBMS_OUTPUT.PUT_LINE('Categoría: ' || P_CATEGORIA);
+  DBMS_OUTPUT.PUT_LINE('Descuento: ' || P_PORCENTAJE || '%');
+  
+  FOR prod IN (SELECT id_producto, producto, precio 
+               FROM Producto 
+               WHERE categoria = P_CATEGORIA) LOOP
+    
+    v_precio_original := prod.precio;
+    v_precio_nuevo := prod.precio * (1 - P_PORCENTAJE/100);
+    
+    UPDATE Producto 
+    SET precio = v_precio_nuevo
+    WHERE id_producto = prod.id_producto;
+    
+    v_productos_afectados := v_productos_afectados + 1;
+    
+    DBMS_OUTPUT.PUT_LINE('Producto: ' || prod.producto || 
+                        ' - Precio anterior: $' || v_precio_original ||
+                        ' - Precio nuevo: $' || v_precio_nuevo);
+  END LOOP;
+  
+  COMMIT;
+  DBMS_OUTPUT.PUT_LINE('Total productos con descuento: ' || v_productos_afectados);
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('ERROR al aplicar descuento: ' || SQLERRM);
+END SP_Aplicar_Descuento;
+/
+
+-- 1.3 PROCEDIMIENTO CON PARÁMETROS: Registrar usuario completo
+CREATE OR REPLACE PROCEDURE SP_Registrar_Usuario (
+  P_NOMBRE VARCHAR2,
+  P_CORREO VARCHAR2,
+  P_PASSWORD VARCHAR2,
+  P_ROL VARCHAR2 DEFAULT 'cliente',
+  P_REGION VARCHAR2 DEFAULT NULL,
+  P_COMUNA VARCHAR2 DEFAULT NULL
+) IS
+  v_id_usuario NUMBER;
+  v_existe NUMBER;
+BEGIN
+  -- Validar que el correo no exista
+  SELECT COUNT(*) INTO v_existe
+  FROM Usuario
+  WHERE correo = P_CORREO;
+  
+  IF v_existe > 0 THEN
+    RAISE_APPLICATION_ERROR(-20001, 'El correo ya está registrado');
+  END IF;
+  
+  -- Validar formato de correo
+  IF NOT REGEXP_LIKE(P_CORREO, '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') THEN
+    RAISE_APPLICATION_ERROR(-20002, 'Formato de correo inválido');
+  END IF;
+  
+  -- Insertar usuario
+  INSERT INTO Usuario (id_usuario, nombre, correo, password, rol, region, comuna)
+  VALUES (seq_usuario.NEXTVAL, P_NOMBRE, P_CORREO, P_PASSWORD, P_ROL, P_REGION, P_COMUNA)
+  RETURNING id_usuario INTO v_id_usuario;
+  
+  COMMIT;
+  DBMS_OUTPUT.PUT_LINE('Usuario registrado exitosamente con ID: ' || v_id_usuario);
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('ERROR: ' || SQLERRM);
+END SP_Registrar_Usuario;
+/
+
+-- 1.4 PROCEDIMIENTO SIN PARÁMETROS: Generar reporte ejecutivo
+CREATE OR REPLACE PROCEDURE SP_Reporte_Ejecutivo IS
+  v_total_usuarios NUMBER;
+  v_total_productos NUMBER;
+  v_total_pedidos NUMBER;
+  v_ventas_totales NUMBER;
+  v_producto_mas_vendido VARCHAR2(50);
+  v_cliente_frecuente VARCHAR2(50);
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('================================');
+  DBMS_OUTPUT.PUT_LINE('   REPORTE EJECUTIVO GENERAL    ');
+  DBMS_OUTPUT.PUT_LINE('================================');
+  
+  -- Estadísticas generales
+  SELECT COUNT(*) INTO v_total_usuarios FROM Usuario WHERE rol = 'cliente';
+  SELECT COUNT(*) INTO v_total_productos FROM Producto;
+  SELECT COUNT(*) INTO v_total_pedidos FROM Pedido;
+  SELECT NVL(SUM(total), 0) INTO v_ventas_totales FROM Pedido;
+  
+  DBMS_OUTPUT.PUT_LINE('Total Clientes: ' || v_total_usuarios);
+  DBMS_OUTPUT.PUT_LINE('Total Productos: ' || v_total_productos);
+  DBMS_OUTPUT.PUT_LINE('Total Pedidos: ' || v_total_pedidos);
+  DBMS_OUTPUT.PUT_LINE('Ventas Totales: $' || v_ventas_totales);
+  
+  -- Producto más vendido
+  BEGIN
+    SELECT p.producto INTO v_producto_mas_vendido
+    FROM Producto p
+    JOIN Detalle_Pedido dp ON p.id_producto = dp.id_producto
+    GROUP BY p.producto
+    ORDER BY SUM(dp.cantidad) DESC
+    FETCH FIRST 1 ROW ONLY;
+    
+    DBMS_OUTPUT.PUT_LINE('Producto Más Vendido: ' || v_producto_mas_vendido);
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      DBMS_OUTPUT.PUT_LINE('Producto Más Vendido: N/A');
+  END;
+  
+  -- Cliente más frecuente
+  BEGIN
+    SELECT u.nombre INTO v_cliente_frecuente
+    FROM Usuario u
+    JOIN Pedido p ON u.id_usuario = p.id_usuario
+    GROUP BY u.nombre
+    ORDER BY COUNT(*) DESC
+    FETCH FIRST 1 ROW ONLY;
+    
+    DBMS_OUTPUT.PUT_LINE('Cliente Más Frecuente: ' || v_cliente_frecuente);
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      DBMS_OUTPUT.PUT_LINE('Cliente Más Frecuente: N/A');
+  END;
+  
+  DBMS_OUTPUT.PUT_LINE('================================');
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    DBMS_OUTPUT.PUT_LINE('ERROR en reporte: ' || SQLERRM);
+END SP_Reporte_Ejecutivo;
+/
+
+
+-- 2. FUNCIONES ALMACENADAS
+
+
+-- 2.1 FUNCIÓN SIN PARÁMETROS: Total de productos en stock
+CREATE OR REPLACE FUNCTION FN_Total_Productos_Stock RETURN NUMBER IS
+  v_total NUMBER;
+BEGIN
+  SELECT NVL(SUM(stock), 0) INTO v_total FROM Producto;
+  RETURN v_total;
+EXCEPTION
+  WHEN OTHERS THEN
+    RETURN -1;
+END FN_Total_Productos_Stock;
+/
+
+-- 2.2 FUNCIÓN CON PARÁMETROS: Calcular total de pedido
+CREATE OR REPLACE FUNCTION FN_Calcular_Total_Pedido (
+  P_ID_PEDIDO NUMBER
+) RETURN NUMBER IS
+  v_total NUMBER := 0;
+BEGIN
+  SELECT NVL(SUM(subtotal), 0) INTO v_total
+  FROM Detalle_Pedido
+  WHERE id_pedido = P_ID_PEDIDO;
+  
+  RETURN v_total;
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RETURN 0;
+  WHEN OTHERS THEN
+    RETURN -1;
+END FN_Calcular_Total_Pedido;
+/
+
+-- 2.3 FUNCIÓN CON PARÁMETROS: Validar disponibilidad de producto
+CREATE OR REPLACE FUNCTION FN_Validar_Disponibilidad (
+  P_ID_PRODUCTO NUMBER,
+  P_CANTIDAD NUMBER
+) RETURN VARCHAR2 IS
+  v_stock NUMBER;
+BEGIN
+  SELECT stock INTO v_stock
+  FROM Producto
+  WHERE id_producto = P_ID_PRODUCTO;
+  
+  IF v_stock >= P_CANTIDAD THEN
+    RETURN 'DISPONIBLE';
+  ELSIF v_stock > 0 THEN
+    RETURN 'STOCK_PARCIAL: ' || v_stock;
+  ELSE
+    RETURN 'SIN_STOCK';
+  END IF;
+  
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RETURN 'PRODUCTO_NO_EXISTE';
+  WHEN OTHERS THEN
+    RETURN 'ERROR';
+END FN_Validar_Disponibilidad;
+/
+
+-- 2.4 FUNCIÓN SIN PARÁMETROS: Obtener categoría con más productos
+CREATE OR REPLACE FUNCTION FN_Categoria_Mas_Productos RETURN VARCHAR2 IS
+  v_categoria VARCHAR2(50);
+BEGIN
+  SELECT categoria INTO v_categoria
+  FROM (
+    SELECT categoria, COUNT(*) as total
+    FROM Producto
+    GROUP BY categoria
+    ORDER BY total DESC
+  )
+  WHERE ROWNUM = 1;
+  
+  RETURN v_categoria;
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RETURN 'N/A';
+  WHEN OTHERS THEN
+    RETURN 'ERROR';
+END FN_Categoria_Mas_Productos;
+/
+
+-- 2.5 FUNCIÓN CON PARÁMETROS: Calcular comisión por ventas
+CREATE OR REPLACE FUNCTION FN_Calcular_Comision (
+  P_TOTAL_VENTAS NUMBER,
+  P_PORCENTAJE NUMBER DEFAULT 5
+) RETURN NUMBER IS
+BEGIN
+  IF P_TOTAL_VENTAS < 0 THEN
+    RAISE_APPLICATION_ERROR(-20003, 'El total de ventas no puede ser negativo');
+  END IF;
+  
+  RETURN P_TOTAL_VENTAS * (P_PORCENTAJE / 100);
+EXCEPTION
+  WHEN OTHERS THEN
+    RETURN 0;
+END FN_Calcular_Comision;
+/
+
+
+-- 3. PACKAGES
+
+
+-- 3.1 ESPECIFICACIÓN DEL PACKAGE PRINCIPAL
+CREATE OR REPLACE PACKAGE PKG_Chocofrutas_Negocio AS
+  -- Procedimientos públicos
+  PROCEDURE crear_pedido_completo(
+    p_usuario NUMBER,
+    p_producto NUMBER,
+    p_cantidad NUMBER
+  );
+  
+  PROCEDURE cancelar_pedido(p_id_pedido NUMBER);
+  
+  PROCEDURE actualizar_estado_pedido(
+    p_id_pedido NUMBER,
+    p_estado VARCHAR2
+  );
+  
+  -- Funciones públicas
+  FUNCTION obtener_precio_producto(p_id NUMBER) RETURN NUMBER;
+  
+  FUNCTION calcular_descuento_cliente(
+    p_id_usuario NUMBER,
+    p_monto NUMBER
+  ) RETURN NUMBER;
+  
+  FUNCTION producto_disponible(p_id NUMBER) RETURN VARCHAR2;
+  
+  -- Constantes públicas
+  DESCUENTO_CLIENTE_FRECUENTE CONSTANT NUMBER := 10;
+  DESCUENTO_COMPRA_MAYOR CONSTANT NUMBER := 15;
+  MONTO_MINIMO_DESCUENTO CONSTANT NUMBER := 50000;
+  
+END PKG_Chocofrutas_Negocio;
+/
+
+-- 3.2 CUERPO DEL PACKAGE CON COMPONENTES PRIVADOS
+CREATE OR REPLACE PACKAGE BODY PKG_Chocofrutas_Negocio AS
+  
+  -- Variable privada (solo visible dentro del package)
+  v_log_habilitado BOOLEAN := TRUE;
+  
+  -- Procedimiento privado para logging
+  PROCEDURE log_operacion(p_mensaje VARCHAR2) IS
+  BEGIN
+    IF v_log_habilitado THEN
+      DBMS_OUTPUT.PUT_LINE('[LOG ' || TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS') || '] ' || p_mensaje);
+    END IF;
+  END log_operacion;
+  
+  -- Función privada para validar usuario
+  FUNCTION validar_usuario_existe(p_id NUMBER) RETURN BOOLEAN IS
+    v_count NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO v_count
+    FROM Usuario
+    WHERE id_usuario = p_id;
+    
+    RETURN v_count > 0;
+  END validar_usuario_existe;
+  
+  -- Función privada para calcular subtotal
+  FUNCTION calcular_subtotal_privado(
+    p_precio NUMBER,
+    p_cantidad NUMBER
+  ) RETURN NUMBER IS
+  BEGIN
+    RETURN p_precio * p_cantidad;
+  END calcular_subtotal_privado;
+  
+  -- Implementación de procedimientos públicos
+  PROCEDURE crear_pedido_completo(
+    p_usuario NUMBER,
+    p_producto NUMBER,
+    p_cantidad NUMBER
+  ) IS
+    v_id_pedido NUMBER;
+    v_precio NUMBER;
+    v_stock NUMBER;
+    v_subtotal NUMBER;
+    v_descuento NUMBER := 0;
+    v_total NUMBER;
+  BEGIN
+    log_operacion('Iniciando creación de pedido para usuario ' || p_usuario);
+    
+    -- Validar usuario
+    IF NOT validar_usuario_existe(p_usuario) THEN
+      RAISE_APPLICATION_ERROR(-20010, 'Usuario no existe');
+    END IF;
+    
+    -- Obtener precio y stock
+    SELECT precio, stock INTO v_precio, v_stock
+    FROM Producto 
+    WHERE id_producto = p_producto;
+    
+    IF v_stock < p_cantidad THEN
+      RAISE_APPLICATION_ERROR(-20011, 'Stock insuficiente. Disponible: ' || v_stock);
+    END IF;
+    
+    -- Calcular subtotal usando función privada
+    v_subtotal := calcular_subtotal_privado(v_precio, p_cantidad);
+    
+    -- Calcular descuento si aplica
+    v_descuento := calcular_descuento_cliente(p_usuario, v_subtotal);
+    v_total := v_subtotal - v_descuento;
+    
+    -- Crear pedido
+    SELECT seq_pedido.NEXTVAL INTO v_id_pedido FROM DUAL;
+    
+    INSERT INTO Pedido (id_pedido, id_usuario, total, estado)
+    VALUES (v_id_pedido, p_usuario, v_total, 'PENDIENTE');
+    
+    INSERT INTO Detalle_Pedido (id_detalle, id_pedido, id_producto, cantidad, subtotal)
+    VALUES (seq_detalle.NEXTVAL, v_id_pedido, p_producto, p_cantidad, v_subtotal);
+    
+    -- Actualizar stock
+    UPDATE Producto 
+    SET stock = stock - p_cantidad 
+    WHERE id_producto = p_producto;
+    
+    COMMIT;
+    
+    log_operacion('Pedido creado exitosamente: #' || v_id_pedido || 
+                  ' - Total: $' || v_total || ' (Descuento: $' || v_descuento || ')');
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      ROLLBACK;
+      log_operacion('ERROR al crear pedido: ' || SQLERRM);
+      RAISE;
+  END crear_pedido_completo;
+  
+  PROCEDURE cancelar_pedido(p_id_pedido NUMBER) IS
+    v_existe NUMBER;
+    v_estado VARCHAR2(20);
+    
+    CURSOR c_detalles IS
+      SELECT id_producto, cantidad
+      FROM Detalle_Pedido
+      WHERE id_pedido = p_id_pedido;
+  BEGIN
+    log_operacion('Iniciando cancelación de pedido #' || p_id_pedido);
+    
+    -- Validar que el pedido existe
+    SELECT COUNT(*), MAX(estado) INTO v_existe, v_estado
+    FROM Pedido
+    WHERE id_pedido = p_id_pedido;
+    
+    IF v_existe = 0 THEN
+      RAISE_APPLICATION_ERROR(-20012, 'Pedido no existe');
+    END IF;
+    
+    IF v_estado = 'CANCELADO' THEN
+      RAISE_APPLICATION_ERROR(-20013, 'El pedido ya está cancelado');
+    END IF;
+    
+    -- Restaurar stock
+    FOR detalle IN c_detalles LOOP
+      UPDATE Producto
+      SET stock = stock + detalle.cantidad
+      WHERE id_producto = detalle.id_producto;
+      
+      log_operacion('Stock restaurado para producto ' || detalle.id_producto || 
+                    ': +' || detalle.cantidad);
+    END LOOP;
+    
+    -- Actualizar estado
+    UPDATE Pedido
+    SET estado = 'CANCELADO'
+    WHERE id_pedido = p_id_pedido;
+    
+    COMMIT;
+    log_operacion('Pedido cancelado exitosamente: #' || p_id_pedido);
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      ROLLBACK;
+      log_operacion('ERROR al cancelar pedido: ' || SQLERRM);
+      RAISE;
+  END cancelar_pedido;
+  
+  PROCEDURE actualizar_estado_pedido(
+    p_id_pedido NUMBER,
+    p_estado VARCHAR2
+  ) IS
+    v_existe NUMBER;
+  BEGIN
+    log_operacion('Actualizando estado del pedido #' || p_id_pedido || ' a ' || p_estado);
+    
+    -- Validar estados permitidos
+    IF p_estado NOT IN ('PENDIENTE', 'PROCESANDO', 'ENVIADO', 'ENTREGADO', 'CANCELADO') THEN
+      RAISE_APPLICATION_ERROR(-20014, 'Estado no válido: ' || p_estado);
+    END IF;
+    
+    SELECT COUNT(*) INTO v_existe
+    FROM Pedido
+    WHERE id_pedido = p_id_pedido;
+    
+    IF v_existe = 0 THEN
+      RAISE_APPLICATION_ERROR(-20015, 'Pedido no existe');
+    END IF;
+    
+    UPDATE Pedido
+    SET estado = p_estado
+    WHERE id_pedido = p_id_pedido;
+    
+    COMMIT;
+    log_operacion('Estado actualizado exitosamente');
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      ROLLBACK;
+      log_operacion('ERROR: ' || SQLERRM);
+      RAISE;
+  END actualizar_estado_pedido;
+  
+  -- Implementación de funciones públicas
+  FUNCTION obtener_precio_producto(p_id NUMBER) RETURN NUMBER IS
+    v_precio NUMBER;
+  BEGIN
+    SELECT precio INTO v_precio
+    FROM Producto
+    WHERE id_producto = p_id;
+    
+    RETURN v_precio;
+    
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      RETURN 0;
+    WHEN OTHERS THEN
+      RETURN -1;
+  END obtener_precio_producto;
+  
+  FUNCTION calcular_descuento_cliente(
+    p_id_usuario NUMBER,
+    p_monto NUMBER
+  ) RETURN NUMBER IS
+    v_total_compras NUMBER;
+    v_descuento NUMBER := 0;
+  BEGIN
+    -- Obtener total de compras históricas del cliente
+    SELECT NVL(SUM(total), 0) INTO v_total_compras
+    FROM Pedido
+    WHERE id_usuario = p_id_usuario
+    AND estado != 'CANCELADO';
+    
+    -- Cliente frecuente (más de 100.000 en compras)
+    IF v_total_compras > 100000 THEN
+      v_descuento := p_monto * (DESCUENTO_CLIENTE_FRECUENTE / 100);
+    END IF;
+    
+    -- Compra mayor (más de 50.000 en esta compra)
+    IF p_monto >= MONTO_MINIMO_DESCUENTO THEN
+      v_descuento := GREATEST(v_descuento, p_monto * (DESCUENTO_COMPRA_MAYOR / 100));
+    END IF;
+    
+    RETURN v_descuento;
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      RETURN 0;
+  END calcular_descuento_cliente;
+  
+  FUNCTION producto_disponible(p_id NUMBER) RETURN VARCHAR2 IS
+    v_stock NUMBER;
+  BEGIN
+    SELECT stock INTO v_stock 
+    FROM Producto 
+    WHERE id_producto = p_id;
+    
+    IF v_stock > 10 THEN
+      RETURN 'DISPONIBLE';
+    ELSIF v_stock > 0 THEN
+      RETURN 'STOCK_BAJO';
+    ELSE
+      RETURN 'SIN_STOCK';
+    END IF;
+    
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      RETURN 'NO_EXISTE';
+    WHEN OTHERS THEN
+      RETURN 'ERROR';
+  END producto_disponible;
+  
+END PKG_Chocofrutas_Negocio;
+/
+
+=
+-- 4. TRIGGERS
+=
+
+-- 4.1 TRIGGER A NIVEL DE FILA: Auditoría de cambios en productos
+CREATE OR REPLACE TRIGGER TRG_Producto_Auditoria_Fila
+AFTER UPDATE OR DELETE ON Producto
+FOR EACH ROW
+BEGIN
+  IF UPDATING THEN
+    INSERT INTO Producto_Aud (
+      id_producto, producto_old, producto_new, 
+      precio_old, precio_new, fecha
+    )
+    VALUES (
+      :OLD.id_producto, :OLD.producto, :NEW.producto,
+      :OLD.precio, :NEW.precio, SYSDATE
+    );
+    
+    DBMS_OUTPUT.PUT_LINE('[AUDIT] Producto actualizado: ' || :OLD.producto || 
+                        ' -> ' || :NEW.producto);
+  ELSIF DELETING THEN
+    INSERT INTO Producto_Aud (
+      id_producto, producto_old, precio_old, fecha
+    )
+    VALUES (
+      :OLD.id_producto, :OLD.producto, :OLD.precio, SYSDATE
+    );
+    
+    DBMS_OUTPUT.PUT_LINE('[AUDIT] Producto eliminado: ' || :OLD.producto);
+  END IF;
+END;
+/
+
+-- 4.2 TRIGGER A NIVEL DE SENTENCIA: Control de operaciones masivas
+CREATE OR REPLACE TRIGGER TRG_Producto_Control_Sentencia
+BEFORE UPDATE OR DELETE ON Producto
+DECLARE
+  v_hora NUMBER;
+  v_dia VARCHAR2(10);
+BEGIN
+  v_hora := TO_NUMBER(TO_CHAR(SYSDATE, 'HH24'));
+  v_dia := TO_CHAR(SYSDATE, 'DY', 'NLS_DATE_LANGUAGE=SPANISH');
+  
+  -- No permitir operaciones  fuera de horario laboral
+  IF v_hora < 8 OR v_hora > 20 THEN
+    RAISE_APPLICATION_ERROR(-20020, 
+      'Operaciones masivas no permitidas fuera del horario laboral (8:00-20:00)');
+  END IF;
+  
+  -- No permitir operaciones  los domingos
+  IF v_dia = 'DOM' THEN
+    RAISE_APPLICATION_ERROR(-20021, 
+      'Operaciones masivas no permitidas los domingos');
+  END IF;
+  
+  DBMS_OUTPUT.PUT_LINE('[CONTROL] Operación autorizada - ' || 
+                      TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS'));
+END;
+/
+
+-- 4.3 TRIGGER A NIVEL DE FILA: Validar stock mínimo
+CREATE OR REPLACE TRIGGER TRG_Validar_Stock_Minimo
+BEFORE UPDATE OF stock ON Producto
+FOR EACH ROW
+BEGIN
+  IF :NEW.stock < 0 THEN
+    RAISE_APPLICATION_ERROR(-20022, 
+      'No se puede establecer stock negativo para ' || :OLD.producto);
+  END IF;
+  
+  IF :NEW.stock < 5 AND :OLD.stock >= 5 THEN
+    DBMS_OUTPUT.PUT_LINE('[ALERTA] Stock crítico detectado: ' || :OLD.producto || 
+                        ' - Stock actual: ' || :NEW.stock);
+  END IF;
+END;
+/
+
+-- 4.4 TRIGGER A NIVEL DE FILA: Actualizar fecha de modificación
+CREATE OR REPLACE TRIGGER TRG_Usuario_Fecha_Modificacion
+BEFORE UPDATE ON Usuario
+FOR EACH ROW
+DECLARE
+BEGIN
+  -- Registrar que hubo un cambio (en producción se usaría una columna fecha_modificacion)
+  DBMS_OUTPUT.PUT_LINE('[AUDIT] Usuario modificado: ' || :OLD.nombre || 
+                      ' el ' || TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS'));
+END;
+/
+
+-- 4.5 TRIGGER A NIVEL DE SENTENCIA: Registro de operaciones en pedidos
+CREATE OR REPLACE TRIGGER TRG_Pedido_Log_Sentencia
+AFTER INSERT OR UPDATE OR DELETE ON Pedido
+DECLARE
+  v_operacion VARCHAR2(20);
+BEGIN
+  IF INSERTING THEN
+    v_operacion := 'INSERT';
+  ELSIF UPDATING THEN
+    v_operacion := 'UPDATE';
+  ELSIF DELETING THEN
+    v_operacion := 'DELETE';
+  END IF;
+  
+  DBMS_OUTPUT.PUT_LINE('[LOG PEDIDOS] Operación ' || v_operacion || 
+                      ' ejecutada el ' || TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS'));
+END;
+/
+
+-- 5. SCRIPTS DE PRUEBA=
+
+-- Pruebas de procedimientos
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== PRUEBA DE PROCEDIMIENTOS ===');
+  SP_Reporte_Ejecutivo;
+  SP_Actualizar_Stock_Bajo;
+  SP_Aplicar_Descuento('Frutos Secos', 10);
+END;
+/
+
+-- Pruebas de funciones
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== PRUEBA DE FUNCIONES ===');
+  DBMS_OUTPUT.PUT_LINE('Total productos en stock: ' || FN_Total_Productos_Stock);
+  DBMS_OUTPUT.PUT_LINE('Categoría más popular: ' || FN_Categoria_Mas_Productos);
+  DBMS_OUTPUT.PUT_LINE('Disponibilidad producto 1: ' || FN_Validar_Disponibilidad(1, 5));
+END;
+/
+
+-- Pruebas de package
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== PRUEBA DE PACKAGE ===');
+  PKG_Chocofrutas_Negocio.crear_pedido_completo(2, 1, 3);
+  DBMS_OUTPUT.PUT_LINE('Precio producto 1: $' || 
+    PKG_Chocofrutas_Negocio.obtener_precio_producto(1));
+  DBMS_OUTPUT.PUT_LINE('Estado producto 2: ' || 
+    PKG_Chocofrutas_Negocio.producto_disponible(2));
+END;
+/
+
+-- Demostraciones sql
+
+SELECT 
+  producto,
+  stock,
+  precio,
+  FN_Validar_Disponibilidad(id_producto, 10) 
+    as "¿Hay 10 unidades?"
+FROM Producto;
+
+
+EXEC PKG_Chocofrutas_Negocio.crear_pedido_completo(2, 1, 5);
+
+
+-- TRIGGERS - Demostración #2
+UPDATE Producto SET precio = precio * 1.1;
+
+--TRIGGERS - Demostración #3
+--Intento de stock negativo:
+
+UPDATE Producto SET stock = -10 WHERE id_producto = 1;
+
+-- Stock crítico:
+UPDATE Producto SET stock = 3 WHERE id_producto = 5;
+
+
+-- 1. PROCEDIMIENTOS ALMACENADOS
+
+
+-- 1.1 PROCEDIMIENTO SIN PARÁMETROS: Actualizar stock bajo
+CREATE OR REPLACE PROCEDURE SP_Actualizar_Stock_Bajo IS
+  v_contador NUMBER := 0;
+  CURSOR c_productos_bajo_stock IS
+    SELECT id_producto, producto, stock
+    FROM Producto
+    WHERE stock < 10;
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== ACTUALIZACIÓN DE PRODUCTOS CON STOCK BAJO ===');
+  
+  FOR prod IN c_productos_bajo_stock LOOP
+    UPDATE Producto 
+    SET stock = stock + 20
+    WHERE id_producto = prod.id_producto;
+    
+    v_contador := v_contador + 1;
+    DBMS_OUTPUT.PUT_LINE('Producto: ' || prod.producto || 
+                        ' - Stock anterior: ' || prod.stock ||
+                        ' - Nuevo stock: ' || (prod.stock + 20));
+  END LOOP;
+  
+  COMMIT;
+  DBMS_OUTPUT.PUT_LINE('Total productos actualizados: ' || v_contador);
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('ERROR: ' || SQLERRM);
+END SP_Actualizar_Stock_Bajo;
+/
+
+-- 1.2 PROCEDIMIENTO CON PARÁMETROS: Procesar descuento masivo
+CREATE OR REPLACE PROCEDURE SP_Aplicar_Descuento (
+  P_CATEGORIA VARCHAR2,
+  P_PORCENTAJE NUMBER
+) IS
+  v_productos_afectados NUMBER := 0;
+  v_precio_original NUMBER;
+  v_precio_nuevo NUMBER;
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== APLICANDO DESCUENTO ===');
+  DBMS_OUTPUT.PUT_LINE('Categoría: ' || P_CATEGORIA);
+  DBMS_OUTPUT.PUT_LINE('Descuento: ' || P_PORCENTAJE || '%');
+  
+  FOR prod IN (SELECT id_producto, producto, precio 
+               FROM Producto 
+               WHERE categoria = P_CATEGORIA) LOOP
+    
+    v_precio_original := prod.precio;
+    v_precio_nuevo := prod.precio * (1 - P_PORCENTAJE/100);
+    
+    UPDATE Producto 
+    SET precio = v_precio_nuevo
+    WHERE id_producto = prod.id_producto;
+    
+    v_productos_afectados := v_productos_afectados + 1;
+    
+    DBMS_OUTPUT.PUT_LINE('Producto: ' || prod.producto || 
+                        ' - Precio anterior: $' || v_precio_original ||
+                        ' - Precio nuevo: $' || v_precio_nuevo);
+  END LOOP;
+  
+  COMMIT;
+  DBMS_OUTPUT.PUT_LINE('Total productos con descuento: ' || v_productos_afectados);
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('ERROR al aplicar descuento: ' || SQLERRM);
+END SP_Aplicar_Descuento;
+/
+
+-- 1.3 PROCEDIMIENTO CON PARÁMETROS: Registrar usuario completo
+CREATE OR REPLACE PROCEDURE SP_Registrar_Usuario (
+  P_NOMBRE VARCHAR2,
+  P_CORREO VARCHAR2,
+  P_PASSWORD VARCHAR2,
+  P_ROL VARCHAR2 DEFAULT 'cliente',
+  P_REGION VARCHAR2 DEFAULT NULL,
+  P_COMUNA VARCHAR2 DEFAULT NULL
+) IS
+  v_id_usuario NUMBER;
+  v_existe NUMBER;
+BEGIN
+  -- Validar que el correo no exista
+  SELECT COUNT(*) INTO v_existe
+  FROM Usuario
+  WHERE correo = P_CORREO;
+  
+  IF v_existe > 0 THEN
+    RAISE_APPLICATION_ERROR(-20001, 'El correo ya está registrado');
+  END IF;
+  
+  -- Validar formato de correo
+  IF NOT REGEXP_LIKE(P_CORREO, '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') THEN
+    RAISE_APPLICATION_ERROR(-20002, 'Formato de correo inválido');
+  END IF;
+  
+  -- Insertar usuario
+  INSERT INTO Usuario (id_usuario, nombre, correo, password, rol, region, comuna)
+  VALUES (seq_usuario.NEXTVAL, P_NOMBRE, P_CORREO, P_PASSWORD, P_ROL, P_REGION, P_COMUNA)
+  RETURNING id_usuario INTO v_id_usuario;
+  
+  COMMIT;
+  DBMS_OUTPUT.PUT_LINE('Usuario registrado exitosamente con ID: ' || v_id_usuario);
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('ERROR: ' || SQLERRM);
+END SP_Registrar_Usuario;
+/
+
+-- 1.4 PROCEDIMIENTO SIN PARÁMETROS: Generar reporte ejecutivo
+CREATE OR REPLACE PROCEDURE SP_Reporte_Ejecutivo IS
+  v_total_usuarios NUMBER;
+  v_total_productos NUMBER;
+  v_total_pedidos NUMBER;
+  v_ventas_totales NUMBER;
+  v_producto_mas_vendido VARCHAR2(50);
+  v_cliente_frecuente VARCHAR2(50);
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('================================');
+  DBMS_OUTPUT.PUT_LINE('   REPORTE EJECUTIVO GENERAL    ');
+  DBMS_OUTPUT.PUT_LINE('================================');
+  
+  -- Estadísticas generales
+  SELECT COUNT(*) INTO v_total_usuarios FROM Usuario WHERE rol = 'cliente';
+  SELECT COUNT(*) INTO v_total_productos FROM Producto;
+  SELECT COUNT(*) INTO v_total_pedidos FROM Pedido;
+  SELECT NVL(SUM(total), 0) INTO v_ventas_totales FROM Pedido;
+  
+  DBMS_OUTPUT.PUT_LINE('Total Clientes: ' || v_total_usuarios);
+  DBMS_OUTPUT.PUT_LINE('Total Productos: ' || v_total_productos);
+  DBMS_OUTPUT.PUT_LINE('Total Pedidos: ' || v_total_pedidos);
+  DBMS_OUTPUT.PUT_LINE('Ventas Totales: $' || v_ventas_totales);
+  
+  -- Producto más vendido
+  BEGIN
+    SELECT p.producto INTO v_producto_mas_vendido
+    FROM Producto p
+    JOIN Detalle_Pedido dp ON p.id_producto = dp.id_producto
+    GROUP BY p.producto
+    ORDER BY SUM(dp.cantidad) DESC
+    FETCH FIRST 1 ROW ONLY;
+    
+    DBMS_OUTPUT.PUT_LINE('Producto Más Vendido: ' || v_producto_mas_vendido);
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      DBMS_OUTPUT.PUT_LINE('Producto Más Vendido: N/A');
+  END;
+  
+  -- Cliente más frecuente
+  BEGIN
+    SELECT u.nombre INTO v_cliente_frecuente
+    FROM Usuario u
+    JOIN Pedido p ON u.id_usuario = p.id_usuario
+    GROUP BY u.nombre
+    ORDER BY COUNT(*) DESC
+    FETCH FIRST 1 ROW ONLY;
+    
+    DBMS_OUTPUT.PUT_LINE('Cliente Más Frecuente: ' || v_cliente_frecuente);
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      DBMS_OUTPUT.PUT_LINE('Cliente Más Frecuente: N/A');
+  END;
+  
+  DBMS_OUTPUT.PUT_LINE('================================');
+  
+EXCEPTION
+  WHEN OTHERS THEN
+    DBMS_OUTPUT.PUT_LINE('ERROR en reporte: ' || SQLERRM);
+END SP_Reporte_Ejecutivo;
+/
+
+
+-- 2. FUNCIONES ALMACENADAS
+
+
+-- 2.1 FUNCIÓN SIN PARÁMETROS: Total de productos en stock
+CREATE OR REPLACE FUNCTION FN_Total_Productos_Stock RETURN NUMBER IS
+  v_total NUMBER;
+BEGIN
+  SELECT NVL(SUM(stock), 0) INTO v_total FROM Producto;
+  RETURN v_total;
+EXCEPTION
+  WHEN OTHERS THEN
+    RETURN -1;
+END FN_Total_Productos_Stock;
+/
+
+-- 2.2 FUNCIÓN CON PARÁMETROS: Calcular total de pedido
+CREATE OR REPLACE FUNCTION FN_Calcular_Total_Pedido (
+  P_ID_PEDIDO NUMBER
+) RETURN NUMBER IS
+  v_total NUMBER := 0;
+BEGIN
+  SELECT NVL(SUM(subtotal), 0) INTO v_total
+  FROM Detalle_Pedido
+  WHERE id_pedido = P_ID_PEDIDO;
+  
+  RETURN v_total;
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RETURN 0;
+  WHEN OTHERS THEN
+    RETURN -1;
+END FN_Calcular_Total_Pedido;
+/
+
+-- 2.3 FUNCIÓN CON PARÁMETROS: Validar disponibilidad de producto
+CREATE OR REPLACE FUNCTION FN_Validar_Disponibilidad (
+  P_ID_PRODUCTO NUMBER,
+  P_CANTIDAD NUMBER
+) RETURN VARCHAR2 IS
+  v_stock NUMBER;
+BEGIN
+  SELECT stock INTO v_stock
+  FROM Producto
+  WHERE id_producto = P_ID_PRODUCTO;
+  
+  IF v_stock >= P_CANTIDAD THEN
+    RETURN 'DISPONIBLE';
+  ELSIF v_stock > 0 THEN
+    RETURN 'STOCK_PARCIAL: ' || v_stock;
+  ELSE
+    RETURN 'SIN_STOCK';
+  END IF;
+  
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RETURN 'PRODUCTO_NO_EXISTE';
+  WHEN OTHERS THEN
+    RETURN 'ERROR';
+END FN_Validar_Disponibilidad;
+/
+
+-- 2.4 FUNCIÓN SIN PARÁMETROS: Obtener categoría con más productos
+CREATE OR REPLACE FUNCTION FN_Categoria_Mas_Productos RETURN VARCHAR2 IS
+  v_categoria VARCHAR2(50);
+BEGIN
+  SELECT categoria INTO v_categoria
+  FROM (
+    SELECT categoria, COUNT(*) as total
+    FROM Producto
+    GROUP BY categoria
+    ORDER BY total DESC
+  )
+  WHERE ROWNUM = 1;
+  
+  RETURN v_categoria;
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RETURN 'N/A';
+  WHEN OTHERS THEN
+    RETURN 'ERROR';
+END FN_Categoria_Mas_Productos;
+/
+
+-- 2.5 FUNCIÓN CON PARÁMETROS: Calcular comisión por ventas
+CREATE OR REPLACE FUNCTION FN_Calcular_Comision (
+  P_TOTAL_VENTAS NUMBER,
+  P_PORCENTAJE NUMBER DEFAULT 5
+) RETURN NUMBER IS
+BEGIN
+  IF P_TOTAL_VENTAS < 0 THEN
+    RAISE_APPLICATION_ERROR(-20003, 'El total de ventas no puede ser negativo');
+  END IF;
+  
+  RETURN P_TOTAL_VENTAS * (P_PORCENTAJE / 100);
+EXCEPTION
+  WHEN OTHERS THEN
+    RETURN 0;
+END FN_Calcular_Comision;
+/
+
+
+-- 3. PACKAGES
+
+
+-- 3.1 ESPECIFICACIÓN DEL PACKAGE PRINCIPAL
+CREATE OR REPLACE PACKAGE PKG_Chocofrutas_Negocio AS
+  -- Procedimientos públicos
+  PROCEDURE crear_pedido_completo(
+    p_usuario NUMBER,
+    p_producto NUMBER,
+    p_cantidad NUMBER
+  );
+  
+  PROCEDURE cancelar_pedido(p_id_pedido NUMBER);
+  
+  PROCEDURE actualizar_estado_pedido(
+    p_id_pedido NUMBER,
+    p_estado VARCHAR2
+  );
+  
+  -- Funciones públicas
+  FUNCTION obtener_precio_producto(p_id NUMBER) RETURN NUMBER;
+  
+  FUNCTION calcular_descuento_cliente(
+    p_id_usuario NUMBER,
+    p_monto NUMBER
+  ) RETURN NUMBER;
+  
+  FUNCTION producto_disponible(p_id NUMBER) RETURN VARCHAR2;
+  
+  -- Constantes públicas
+  DESCUENTO_CLIENTE_FRECUENTE CONSTANT NUMBER := 10;
+  DESCUENTO_COMPRA_MAYOR CONSTANT NUMBER := 15;
+  MONTO_MINIMO_DESCUENTO CONSTANT NUMBER := 50000;
+  
+END PKG_Chocofrutas_Negocio;
+/
+
+-- 3.2 CUERPO DEL PACKAGE CON COMPONENTES PRIVADOS
+CREATE OR REPLACE PACKAGE BODY PKG_Chocofrutas_Negocio AS
+  
+  -- Variable privada (solo visible dentro del package)
+  v_log_habilitado BOOLEAN := TRUE;
+  
+  -- Procedimiento privado para logging
+  PROCEDURE log_operacion(p_mensaje VARCHAR2) IS
+  BEGIN
+    IF v_log_habilitado THEN
+      DBMS_OUTPUT.PUT_LINE('[LOG ' || TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS') || '] ' || p_mensaje);
+    END IF;
+  END log_operacion;
+  
+  -- Función privada para validar usuario
+  FUNCTION validar_usuario_existe(p_id NUMBER) RETURN BOOLEAN IS
+    v_count NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO v_count
+    FROM Usuario
+    WHERE id_usuario = p_id;
+    
+    RETURN v_count > 0;
+  END validar_usuario_existe;
+  
+  -- Función privada para calcular subtotal
+  FUNCTION calcular_subtotal_privado(
+    p_precio NUMBER,
+    p_cantidad NUMBER
+  ) RETURN NUMBER IS
+  BEGIN
+    RETURN p_precio * p_cantidad;
+  END calcular_subtotal_privado;
+  
+  -- Implementación de procedimientos públicos
+  PROCEDURE crear_pedido_completo(
+    p_usuario NUMBER,
+    p_producto NUMBER,
+    p_cantidad NUMBER
+  ) IS
+    v_id_pedido NUMBER;
+    v_precio NUMBER;
+    v_stock NUMBER;
+    v_subtotal NUMBER;
+    v_descuento NUMBER := 0;
+    v_total NUMBER;
+  BEGIN
+    log_operacion('Iniciando creación de pedido para usuario ' || p_usuario);
+    
+    -- Validar usuario
+    IF NOT validar_usuario_existe(p_usuario) THEN
+      RAISE_APPLICATION_ERROR(-20010, 'Usuario no existe');
+    END IF;
+    
+    -- Obtener precio y stock
+    SELECT precio, stock INTO v_precio, v_stock
+    FROM Producto 
+    WHERE id_producto = p_producto;
+    
+    IF v_stock < p_cantidad THEN
+      RAISE_APPLICATION_ERROR(-20011, 'Stock insuficiente. Disponible: ' || v_stock);
+    END IF;
+    
+    -- Calcular subtotal usando función privada
+    v_subtotal := calcular_subtotal_privado(v_precio, p_cantidad);
+    
+    -- Calcular descuento si aplica
+    v_descuento := calcular_descuento_cliente(p_usuario, v_subtotal);
+    v_total := v_subtotal - v_descuento;
+    
+    -- Crear pedido
+    SELECT seq_pedido.NEXTVAL INTO v_id_pedido FROM DUAL;
+    
+    INSERT INTO Pedido (id_pedido, id_usuario, total, estado)
+    VALUES (v_id_pedido, p_usuario, v_total, 'PENDIENTE');
+    
+    INSERT INTO Detalle_Pedido (id_detalle, id_pedido, id_producto, cantidad, subtotal)
+    VALUES (seq_detalle.NEXTVAL, v_id_pedido, p_producto, p_cantidad, v_subtotal);
+    
+    -- Actualizar stock
+    UPDATE Producto 
+    SET stock = stock - p_cantidad 
+    WHERE id_producto = p_producto;
+    
+    COMMIT;
+    
+    log_operacion('Pedido creado exitosamente: #' || v_id_pedido || 
+                  ' - Total: $' || v_total || ' (Descuento: $' || v_descuento || ')');
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      ROLLBACK;
+      log_operacion('ERROR al crear pedido: ' || SQLERRM);
+      RAISE;
+  END crear_pedido_completo;
+  
+  PROCEDURE cancelar_pedido(p_id_pedido NUMBER) IS
+    v_existe NUMBER;
+    v_estado VARCHAR2(20);
+    
+    CURSOR c_detalles IS
+      SELECT id_producto, cantidad
+      FROM Detalle_Pedido
+      WHERE id_pedido = p_id_pedido;
+  BEGIN
+    log_operacion('Iniciando cancelación de pedido #' || p_id_pedido);
+    
+    -- Validar que el pedido existe
+    SELECT COUNT(*), MAX(estado) INTO v_existe, v_estado
+    FROM Pedido
+    WHERE id_pedido = p_id_pedido;
+    
+    IF v_existe = 0 THEN
+      RAISE_APPLICATION_ERROR(-20012, 'Pedido no existe');
+    END IF;
+    
+    IF v_estado = 'CANCELADO' THEN
+      RAISE_APPLICATION_ERROR(-20013, 'El pedido ya está cancelado');
+    END IF;
+    
+    -- Restaurar stock
+    FOR detalle IN c_detalles LOOP
+      UPDATE Producto
+      SET stock = stock + detalle.cantidad
+      WHERE id_producto = detalle.id_producto;
+      
+      log_operacion('Stock restaurado para producto ' || detalle.id_producto || 
+                    ': +' || detalle.cantidad);
+    END LOOP;
+    
+    -- Actualizar estado
+    UPDATE Pedido
+    SET estado = 'CANCELADO'
+    WHERE id_pedido = p_id_pedido;
+    
+    COMMIT;
+    log_operacion('Pedido cancelado exitosamente: #' || p_id_pedido);
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      ROLLBACK;
+      log_operacion('ERROR al cancelar pedido: ' || SQLERRM);
+      RAISE;
+  END cancelar_pedido;
+  
+  PROCEDURE actualizar_estado_pedido(
+    p_id_pedido NUMBER,
+    p_estado VARCHAR2
+  ) IS
+    v_existe NUMBER;
+  BEGIN
+    log_operacion('Actualizando estado del pedido #' || p_id_pedido || ' a ' || p_estado);
+    
+    -- Validar estados permitidos
+    IF p_estado NOT IN ('PENDIENTE', 'PROCESANDO', 'ENVIADO', 'ENTREGADO', 'CANCELADO') THEN
+      RAISE_APPLICATION_ERROR(-20014, 'Estado no válido: ' || p_estado);
+    END IF;
+    
+    SELECT COUNT(*) INTO v_existe
+    FROM Pedido
+    WHERE id_pedido = p_id_pedido;
+    
+    IF v_existe = 0 THEN
+      RAISE_APPLICATION_ERROR(-20015, 'Pedido no existe');
+    END IF;
+    
+    UPDATE Pedido
+    SET estado = p_estado
+    WHERE id_pedido = p_id_pedido;
+    
+    COMMIT;
+    log_operacion('Estado actualizado exitosamente');
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      ROLLBACK;
+      log_operacion('ERROR: ' || SQLERRM);
+      RAISE;
+  END actualizar_estado_pedido;
+  
+  -- Implementación de funciones públicas
+  FUNCTION obtener_precio_producto(p_id NUMBER) RETURN NUMBER IS
+    v_precio NUMBER;
+  BEGIN
+    SELECT precio INTO v_precio
+    FROM Producto
+    WHERE id_producto = p_id;
+    
+    RETURN v_precio;
+    
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      RETURN 0;
+    WHEN OTHERS THEN
+      RETURN -1;
+  END obtener_precio_producto;
+  
+  FUNCTION calcular_descuento_cliente(
+    p_id_usuario NUMBER,
+    p_monto NUMBER
+  ) RETURN NUMBER IS
+    v_total_compras NUMBER;
+    v_descuento NUMBER := 0;
+  BEGIN
+    -- Obtener total de compras históricas del cliente
+    SELECT NVL(SUM(total), 0) INTO v_total_compras
+    FROM Pedido
+    WHERE id_usuario = p_id_usuario
+    AND estado != 'CANCELADO';
+    
+    -- Cliente frecuente (más de 100.000 en compras)
+    IF v_total_compras > 100000 THEN
+      v_descuento := p_monto * (DESCUENTO_CLIENTE_FRECUENTE / 100);
+    END IF;
+    
+    -- Compra mayor (más de 50.000 en esta compra)
+    IF p_monto >= MONTO_MINIMO_DESCUENTO THEN
+      v_descuento := GREATEST(v_descuento, p_monto * (DESCUENTO_COMPRA_MAYOR / 100));
+    END IF;
+    
+    RETURN v_descuento;
+    
+  EXCEPTION
+    WHEN OTHERS THEN
+      RETURN 0;
+  END calcular_descuento_cliente;
+  
+  FUNCTION producto_disponible(p_id NUMBER) RETURN VARCHAR2 IS
+    v_stock NUMBER;
+  BEGIN
+    SELECT stock INTO v_stock 
+    FROM Producto 
+    WHERE id_producto = p_id;
+    
+    IF v_stock > 10 THEN
+      RETURN 'DISPONIBLE';
+    ELSIF v_stock > 0 THEN
+      RETURN 'STOCK_BAJO';
+    ELSE
+      RETURN 'SIN_STOCK';
+    END IF;
+    
+  EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+      RETURN 'NO_EXISTE';
+    WHEN OTHERS THEN
+      RETURN 'ERROR';
+  END producto_disponible;
+  
+END PKG_Chocofrutas_Negocio;
+/
+
+=
+-- 4. TRIGGERS
+=
+
+-- 4.1 TRIGGER A NIVEL DE FILA: Auditoría de cambios en productos
+CREATE OR REPLACE TRIGGER TRG_Producto_Auditoria_Fila
+AFTER UPDATE OR DELETE ON Producto
+FOR EACH ROW
+BEGIN
+  IF UPDATING THEN
+    INSERT INTO Producto_Aud (
+      id_producto, producto_old, producto_new, 
+      precio_old, precio_new, fecha
+    )
+    VALUES (
+      :OLD.id_producto, :OLD.producto, :NEW.producto,
+      :OLD.precio, :NEW.precio, SYSDATE
+    );
+    
+    DBMS_OUTPUT.PUT_LINE('[AUDIT] Producto actualizado: ' || :OLD.producto || 
+                        ' -> ' || :NEW.producto);
+  ELSIF DELETING THEN
+    INSERT INTO Producto_Aud (
+      id_producto, producto_old, precio_old, fecha
+    )
+    VALUES (
+      :OLD.id_producto, :OLD.producto, :OLD.precio, SYSDATE
+    );
+    
+    DBMS_OUTPUT.PUT_LINE('[AUDIT] Producto eliminado: ' || :OLD.producto);
+  END IF;
+END;
+/
+
+-- 4.2 TRIGGER A NIVEL DE SENTENCIA: Control de operaciones masivas
+CREATE OR REPLACE TRIGGER TRG_Producto_Control_Sentencia
+BEFORE UPDATE OR DELETE ON Producto
+DECLARE
+  v_hora NUMBER;
+  v_dia VARCHAR2(10);
+BEGIN
+  v_hora := TO_NUMBER(TO_CHAR(SYSDATE, 'HH24'));
+  v_dia := TO_CHAR(SYSDATE, 'DY', 'NLS_DATE_LANGUAGE=SPANISH');
+  
+  -- No permitir operaciones  fuera de horario laboral
+  IF v_hora < 8 OR v_hora > 20 THEN
+    RAISE_APPLICATION_ERROR(-20020, 
+      'Operaciones masivas no permitidas fuera del horario laboral (8:00-20:00)');
+  END IF;
+  
+  -- No permitir operaciones  los domingos
+  IF v_dia = 'DOM' THEN
+    RAISE_APPLICATION_ERROR(-20021, 
+      'Operaciones masivas no permitidas los domingos');
+  END IF;
+  
+  DBMS_OUTPUT.PUT_LINE('[CONTROL] Operación autorizada - ' || 
+                      TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS'));
+END;
+/
+
+-- 4.3 TRIGGER A NIVEL DE FILA: Validar stock mínimo
+CREATE OR REPLACE TRIGGER TRG_Validar_Stock_Minimo
+BEFORE UPDATE OF stock ON Producto
+FOR EACH ROW
+BEGIN
+  IF :NEW.stock < 0 THEN
+    RAISE_APPLICATION_ERROR(-20022, 
+      'No se puede establecer stock negativo para ' || :OLD.producto);
+  END IF;
+  
+  IF :NEW.stock < 5 AND :OLD.stock >= 5 THEN
+    DBMS_OUTPUT.PUT_LINE('[ALERTA] Stock crítico detectado: ' || :OLD.producto || 
+                        ' - Stock actual: ' || :NEW.stock);
+  END IF;
+END;
+/
+
+-- 4.4 TRIGGER A NIVEL DE FILA: Actualizar fecha de modificación
+CREATE OR REPLACE TRIGGER TRG_Usuario_Fecha_Modificacion
+BEFORE UPDATE ON Usuario
+FOR EACH ROW
+DECLARE
+BEGIN
+  -- Registrar que hubo un cambio (en producción se usaría una columna fecha_modificacion)
+  DBMS_OUTPUT.PUT_LINE('[AUDIT] Usuario modificado: ' || :OLD.nombre || 
+                      ' el ' || TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS'));
+END;
+/
+
+-- 4.5 TRIGGER A NIVEL DE SENTENCIA: Registro de operaciones en pedidos
+CREATE OR REPLACE TRIGGER TRG_Pedido_Log_Sentencia
+AFTER INSERT OR UPDATE OR DELETE ON Pedido
+DECLARE
+  v_operacion VARCHAR2(20);
+BEGIN
+  IF INSERTING THEN
+    v_operacion := 'INSERT';
+  ELSIF UPDATING THEN
+    v_operacion := 'UPDATE';
+  ELSIF DELETING THEN
+    v_operacion := 'DELETE';
+  END IF;
+  
+  DBMS_OUTPUT.PUT_LINE('[LOG PEDIDOS] Operación ' || v_operacion || 
+                      ' ejecutada el ' || TO_CHAR(SYSDATE, 'DD/MM/YY HH24:MI:SS'));
+END;
+/
+
+-- 5. SCRIPTS DE PRUEBA=
+
+-- Pruebas de procedimientos
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== PRUEBA DE PROCEDIMIENTOS ===');
+  SP_Reporte_Ejecutivo;
+  SP_Actualizar_Stock_Bajo;
+  SP_Aplicar_Descuento('Frutos Secos', 10);
+END;
+/
+
+-- Pruebas de funciones
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== PRUEBA DE FUNCIONES ===');
+  DBMS_OUTPUT.PUT_LINE('Total productos en stock: ' || FN_Total_Productos_Stock);
+  DBMS_OUTPUT.PUT_LINE('Categoría más popular: ' || FN_Categoria_Mas_Productos);
+  DBMS_OUTPUT.PUT_LINE('Disponibilidad producto 1: ' || FN_Validar_Disponibilidad(1, 5));
+END;
+/
+
+-- Pruebas de package
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('=== PRUEBA DE PACKAGE ===');
+  PKG_Chocofrutas_Negocio.crear_pedido_completo(2, 1, 3);
+  DBMS_OUTPUT.PUT_LINE('Precio producto 1: $' || 
+    PKG_Chocofrutas_Negocio.obtener_precio_producto(1));
+  DBMS_OUTPUT.PUT_LINE('Estado producto 2: ' || 
+    PKG_Chocofrutas_Negocio.producto_disponible(2));
+END;
+/
+
+-- Demostraciones sql
+
+SELECT 
+  producto,
+  stock,
+  precio,
+  FN_Validar_Disponibilidad(id_producto, 10) 
+    as "¿Hay 10 unidades?"
+FROM Producto;
+
+
+EXEC PKG_Chocofrutas_Negocio.crear_pedido_completo(2, 1, 5);
+
+
+-- TRIGGERS - Demostración #2
+UPDATE Producto SET precio = precio * 1.1;
+
+--TRIGGERS - Demostración #3
+--Intento de stock negativo:
+
+UPDATE Producto SET stock = -10 WHERE id_producto = 1;
+
+-- Stock crítico:
+UPDATE Producto SET stock = 3 WHERE id_producto = 5;
+
